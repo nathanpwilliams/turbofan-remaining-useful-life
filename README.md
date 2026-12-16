@@ -64,8 +64,8 @@ conda activate turbofan-rul
 python run.py --subset FD001
 ```
 
-Writes `results/metrics_cv.csv`, `results/metrics_test.csv`,
-`results/sweep_rf.csv`, `results/sweep_gb.csv` and three PNGs to `figures/`.
+Writes five CSVs to `results/` (CV metrics, test metrics, feature importance
+and the two sweeps) and seven PNGs to `figures/`.
 The sweeps are the slow part (~7 minutes); `--no-sweep` skips them.
 [`notebooks/results.ipynb`](notebooks/results.ipynb) walks through the same
 analysis with commentary.
@@ -96,6 +96,61 @@ comparable across rows of this table, not against the CV numbers.
 ![Linear regression, uncapped vs capped](figures/linear_regression_clip.png)
 ![Complexity sweeps](figures/complexity_sweeps.png)
 ![Model comparison](figures/model_comparison.png)
+
+## Which sensors matter most
+
+The top five of the 16 features, from the random forest fit on all 100
+training engines:
+
+| Rank | Sensor | What it measures | Built-in importance | RMSE increase when shuffled |
+|---|---|---|---|---|
+| 1 | Ps30 (`S11`) | Static pressure at the HPC outlet | 0.643 | 6.4 cycles |
+| 2 | Nc (`S9`) | Physical core speed | 0.145 | 7.7 cycles |
+| 3 | T50 (`S4`) | Temperature at the LPT outlet | 0.066 | 1.3 cycles |
+| 4 | phi (`S12`) | Ratio of fuel flow to Ps30 | 0.040 | 1.2 cycles |
+| 5 | P30 (`S7`) | Total pressure at the HPC outlet | 0.020 | 0.7 cycles |
+
+HPC is the high-pressure compressor and LPT is the low-pressure turbine. All
+16 features are in
+[`results/feature_importance.csv`](results/feature_importance.csv).
+
+![Where the top five sensors sit on the engine](figures/engine_diagram.png)
+
+**The ranking fits the fault.** FD001 simulates one problem, a wearing
+high-pressure compressor. The top sensor is the pressure right at that
+compressor's outlet, and the second is the speed of the shaft that drives it.
+The model was never told which part was failing.
+
+![Feature importance, two ways](figures/feature_importance.png)
+
+**Two methods agree on the top two, but not on their order.** Built-in
+importance is calculated on the training data and can favor sensors with many
+distinct values, so I checked it by shuffling one sensor at a time on held-out
+engines and measuring how much worse the predictions got. S11 and S9 are far
+ahead of the rest both ways. S9 comes out slightly ahead in the shuffle test,
+but the error bars overlap, so I treat them as the top two rather than calling
+one the winner.
+
+![Top four sensors approaching failure](figures/sensor_trends.png)
+
+**S9 is important for a different reason than S11.** S11 ends higher than it
+started on all 100 training engines. S9 spreads out instead: near
+failure, core speed rises sharply on some engines and stays flat or drops
+slightly on others. An unusually high core speed is a strong warning sign, but
+a normal one does not mean the engine is healthy.
+
+**Important does not mean irreplaceable.** Removing S11 and retraining only
+raises validation RMSE from 24.60 to 24.75, because the other sensors move with
+it and carry much of the same information. The importance scores describe what
+this model uses, not what causes the failure.
+
+### What the trees look like
+
+![First splits of a forest tree and a boosting tree](figures/tree_models.png)
+
+These are the first two splits of one real tree from each model. Both start by
+asking about S11, and all 100 trees in the forest do the same. The forest
+averages full predictions, while boosting adds up small corrections.
 
 ## Findings
 
@@ -220,7 +275,9 @@ turbofan_rul/
   split.py                  GroupKFold by engine
   models.py                 the three model definitions
   evaluate.py               RMSE, MAE, R², PHM08 score
-  plots.py                  predicted-vs-actual, complexity sweeps, comparison
+  sensors.py                real names for the S1-S21 sensor codes
+  interpret.py              feature importance, built-in and shuffled
+  plots.py                  all figures
 notebooks/
   results.ipynb             the analysis with commentary; ported from the original course notebook, which is preserved unmodified in the commit history
   

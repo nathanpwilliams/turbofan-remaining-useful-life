@@ -40,14 +40,38 @@ Whitespace-separated, no header, 26 columns in this order:
 | 3–5 | `Op S1`–`Op S3` | operational settings |
 | 6–26 | `S1`–`S21` | sensor measurements |
 
-Sensors cover temperatures, pressures and speeds through the engine: fan inlet
-temperature (S1), LPC outlet temperature (S2), HPC outlet temperature (S3),
-LPT outlet temperature (S4), fan inlet and bypass pressures (S5, S6), HPC
-outlet pressure (S7), physical and core speeds (S8, S9), engine pressure ratio
-(S10), HPC outlet static pressure (S11), fuel flow ratio (S12), corrected
-speeds (S13, S14), bypass ratio (S15), burner fuel-air ratio (S16), bleed
-enthalpy (S17), required fan speeds (S18, S19), and turbine cooling air flows
-(S20, S21).
+The files only number the sensors. The names come from the table in Saxena et
+al. (2008) and are stored in `turbofan_rul/sensors.py`:
+
+| Code | NASA symbol | Meaning |
+|---|---|---|
+| `S1` | T2 | Fan inlet temperature |
+| `S2` | T24 | LPC outlet temperature |
+| `S3` | T30 | HPC outlet temperature |
+| `S4` | T50 | LPT outlet temperature |
+| `S5` | P2 | Fan inlet pressure |
+| `S6` | P15 | Bypass duct pressure |
+| `S7` | P30 | HPC outlet total pressure |
+| `S8` | Nf | Physical fan speed |
+| `S9` | Nc | Physical core speed |
+| `S10` | epr | Engine pressure ratio |
+| `S11` | Ps30 | HPC outlet static pressure |
+| `S12` | phi | Fuel flow / Ps30 ratio |
+| `S13` | NRf | Corrected fan speed |
+| `S14` | NRc | Corrected core speed |
+| `S15` | BPR | Bypass ratio |
+| `S16` | farB | Burner fuel-air ratio |
+| `S17` | htBleed | Bleed enthalpy |
+| `S18` | Nf_dmd | Demanded fan speed |
+| `S19` | PCNfR_dmd | Demanded corrected fan speed |
+| `S20` | W31 | HPT coolant bleed |
+| `S21` | W32 | LPT coolant bleed |
+| `Op S1` | alt | Altitude setting |
+| `Op S2` | Mach | Mach number setting |
+| `Op S3` | TRA | Throttle setting |
+
+LPC and HPC are the low- and high-pressure compressors; HPT and LPT are the
+high- and low-pressure turbines.
 
 Separators are runs of spaces rather than single spaces, so the files need
 `sep=r"\s+"` to read correctly.

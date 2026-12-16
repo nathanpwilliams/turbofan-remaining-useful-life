@@ -1,7 +1,7 @@
-"""The three figures, all written to figures/ as PNG.
+"""The figures, all written to figures/ as PNG.
 
-Every axis is labelled in cycles, which is the unit RUL and RMSE share, so
-the numbers can be read as "wrong by about this many cycles".
+Error axes are labelled in cycles, the unit RUL and RMSE share, so the
+numbers can be read as "wrong by about this many cycles".
 """
 
 from pathlib import Path
@@ -12,6 +12,8 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+
+from . import sensors
 
 TRAIN_COLOR = "#2a78d6"
 VALIDATION_COLOR = "#eb6834"
@@ -209,6 +211,207 @@ def plot_model_comparison(cv_summary, figures_dir="figures"):
     ax.set_title("Model comparison, 5-fold engine-grouped CV\n(lower is better)", fontsize=11.5)
     fig.tight_layout()
     return save_figure(fig, "model_comparison", figures_dir)
+
+
+def plot_feature_importance(table, figures_dir="figures", top=10):
+    """The top sensors by built-in importance, beside the shuffle check.
+
+    Both panels keep the same sensor order, so a bar that is longer on the
+    right than its position suggests is a place where the two disagree.
+    """
+    rows = table.head(top).iloc[::-1]
+    labels = [sensors.label(code) for code in rows["code"]]
+
+    fig, (left, right) = plt.subplots(1, 2, figsize=(12, 5.2), sharey=True)
+    for ax in (left, right):
+        _style(ax)
+        ax.grid(False, axis="y")
+
+    left.barh(labels, rows["importance"], height=0.62, color=TRAIN_COLOR)
+    right.barh(
+        labels,
+        rows["rmse_increase"],
+        xerr=rows["rmse_increase_std"],
+        height=0.62,
+        color=TRAIN_COLOR,
+        capsize=3,
+        error_kw={"ecolor": REFERENCE_COLOR, "elinewidth": 1.2},
+    )
+
+    for y, value in enumerate(rows["importance"]):
+        left.text(value + 0.01, y, f"{value:.3f}", va="center", fontsize=9, color="#0b0b0b")
+    for y, (value, spread) in enumerate(zip(rows["rmse_increase"], rows["rmse_increase_std"])):
+        right.text(value + spread + 0.15, y, f"{value:.1f}", va="center", fontsize=9, color="#0b0b0b")
+
+    left.set_xlim(0, rows["importance"].max() * 1.15)
+    right.set_xlim(0, (rows["rmse_increase"] + rows["rmse_increase_std"]).max() * 1.12)
+    left.set_title("Built-in importance", fontsize=11)
+    left.set_xlabel("Share of error reduction in the trees")
+    right.set_title("Shuffle test on held-out engines", fontsize=11)
+    right.set_xlabel("Increase in RMSE when shuffled (cycles)")
+    fig.suptitle("What the random forest relies on", fontsize=12.5)
+    fig.tight_layout()
+    return save_figure(fig, "feature_importance", figures_dir)
+
+
+def plot_sensor_trends(train, figures_dir="figures", codes=("S11", "S9", "S4", "S12"), window=200):
+    """The top sensors over the last cycles before failure, all engines.
+
+    The line is the median engine and the band covers the middle 80%.
+    Expects an uncapped target, because the x-axis is true cycles to failure.
+    """
+    recent = train[train["RUL"] <= window]
+
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7), sharex=True)
+    for ax, code in zip(axes.flat, codes):
+        _style(ax)
+        spread = recent.groupby("RUL")[code].quantile([0.1, 0.5, 0.9]).unstack()
+        ax.fill_between(
+            spread.index, spread[0.1], spread[0.9], color=TRAIN_COLOR, alpha=0.18, linewidth=0,
+            label="Middle 80% of engines",
+        )
+        ax.plot(spread.index, spread[0.5], color=TRAIN_COLOR, linewidth=2, label="Median engine")
+        ax.set_title(f"{sensors.label(code)}", fontsize=11)
+        ax.set_ylabel(sensors.symbol(code))
+        ax.ticklabel_format(axis="y", useOffset=False)
+
+    # Failure belongs on the right, so time reads left to right.
+    axes[0, 0].set_xlim(window, 0)
+    for ax in axes[1]:
+        ax.set_xlabel("Cycles until failure")
+    axes[0, 0].legend(frameon=False, fontsize=9, loc="upper left")
+    fig.suptitle("Top four sensors as engines approach failure (100 training engines)", fontsize=12.5)
+    fig.tight_layout()
+    return save_figure(fig, "sensor_trends", figures_dir)
+
+
+def _draw_tree(ax, tree, features, leaf_word, title, levels=2):
+    """Draw the first splits of one fitted tree with sensor names."""
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(-0.2, levels + 0.35)
+    ax.set_title(title, fontsize=11, loc="left")
+    fitted = tree.tree_
+
+    def draw(node, depth, left, right):
+        x, y = (left + right) / 2, levels - depth
+        is_split = depth < levels and fitted.children_left[node] != -1
+        lines = []
+        if is_split:
+            code = features[fitted.feature[node]]
+            lines.append(f"{sensors.label(code)}\n≤ {fitted.threshold[node]:,.2f} ?")
+            for child, low, high, word in [
+                (fitted.children_left[node], left, x, "yes"),
+                (fitted.children_right[node], x, right, "no"),
+            ]:
+                child_x = (low + high) / 2
+                ax.plot([x, child_x], [y, y - 1], color="#b5b4af", linewidth=1.5, zorder=1)
+                ax.text(
+                    (x + child_x) / 2, y - 0.5, word, fontsize=9, ha="center", va="center",
+                    color=REFERENCE_COLOR, bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5},
+                )
+                draw(child, depth + 1, low, high)
+        lines.append(leaf_word.format(fitted.value[node].item()))
+        ax.text(
+            x, y, "\n".join(lines), fontsize=9, ha="center", va="center", color="#0b0b0b", zorder=2,
+            bbox={
+                "boxstyle": "round,pad=0.45",
+                "facecolor": "#e6effa" if is_split else "#f3f2ee",
+                "edgecolor": TRAIN_COLOR if is_split else "#b5b4af",
+            },
+        )
+
+    draw(0, 0, 0.0, 1.0)
+
+
+def plot_tree_models(forest, boosting, features, figures_dir="figures"):
+    """The first two splits of one real tree from each ensemble.
+
+    A forest tree predicts remaining life directly. A boosting tree predicts
+    a correction to the running total, which is why its values can be
+    negative.
+    """
+    fig, (top, bottom) = plt.subplots(2, 1, figsize=(12, 8.4))
+    _draw_tree(
+        top, forest.estimators_[0], features, "average RUL: {:.0f} cycles",
+        f"Random forest: tree 1 of {len(forest.estimators_)} (first 2 of {forest.max_depth} levels). "
+        "Final answer = average of all trees.",
+    )
+    _draw_tree(
+        bottom, boosting.estimators_[0, 0], features, "correction: {:+.0f} cycles",
+        f"Gradient boosting: tree 1 of {len(boosting.estimators_)} (first 2 of {boosting.max_depth} levels). "
+        f"Final answer = starting average + {boosting.learning_rate} × each tree's correction.",
+    )
+    fig.tight_layout(h_pad=2)
+    return save_figure(fig, "tree_models", figures_dir)
+
+
+def plot_engine_diagram(table, figures_dir="figures"):
+    """Simplified engine layout showing where the top five sensors sit.
+
+    A schematic, not to scale. The HPC is highlighted because it is the part
+    that degrades in FD001.
+    """
+    fig, ax = plt.subplots(figsize=(12, 5.4))
+    ax.set_axis_off()
+    ax.set_xlim(0, 12)
+    ax.set_ylim(0, 6)
+
+    # name, left edge, right edge, half-height at each edge
+    parts = [
+        ("Fan", 1.0, 1.7, 1.75, 1.75),
+        ("LPC", 2.2, 3.4, 0.95, 0.8),
+        ("HPC", 3.6, 5.6, 0.8, 0.45),
+        ("Combustor", 5.8, 7.0, 0.5, 0.5),
+        ("HPT", 7.2, 7.9, 0.5, 0.65),
+        ("LPT", 8.1, 9.5, 0.7, 1.0),
+    ]
+    middle = 2.9
+    ax.plot([1.0, 9.9], [middle, middle], color="#b5b4af", linewidth=4, zorder=0)
+    for part, left, right, start, end in parts:
+        failing = part == "HPC"
+        ax.fill(
+            [left, right, right, left],
+            [middle + start, middle + end, middle - end, middle - start],
+            facecolor=VALIDATION_COLOR if failing else "#e8e7e2",
+            edgecolor="white" if failing else "#b5b4af",
+            linewidth=1.2,
+        )
+        ax.text((left + right) / 2, middle, part, ha="center", va="center", fontsize=10,
+                color="#0b0b0b", fontweight="bold" if failing else "normal")
+
+    ax.annotate("", xy=(0.9, middle), xytext=(0.1, middle), arrowprops={"arrowstyle": "->", "color": REFERENCE_COLOR})
+    ax.text(0.5, middle + 0.15, "air in", ha="center", fontsize=9, color=REFERENCE_COLOR)
+    ax.annotate("", xy=(10.9, middle), xytext=(10.0, middle), arrowprops={"arrowstyle": "->", "color": REFERENCE_COLOR})
+    ax.text(10.45, middle + 0.15, "exhaust", ha="center", fontsize=9, color=REFERENCE_COLOR)
+
+    # code: (point measured, label position)
+    places = {
+        "S11": ((5.6, middle + 0.4), (4.9, 5.2)),
+        "S7": ((5.6, middle - 0.4), (4.1, 0.75)),
+        "S12": ((6.4, middle + 0.5), (8.0, 5.2)),
+        "S4": ((9.5, middle + 0.9), (10.7, 4.6)),
+        "S9": ((7.05, middle), (7.6, 0.75)),
+    }
+    for rank, row in table.head(5).iterrows():
+        if row["code"] not in places:
+            continue
+        point, text_at = places[row["code"]]
+        ax.annotate(
+            f"#{rank + 1}  {row['symbol']} ({row['code']})\n{row['name']}",
+            xy=point, xytext=text_at, ha="center", va="center", fontsize=9.5, color="#0b0b0b",
+            arrowprops={"arrowstyle": "-", "color": REFERENCE_COLOR, "linewidth": 1},
+            bbox={"boxstyle": "round,pad=0.4", "facecolor": "white", "edgecolor": REFERENCE_COLOR},
+            zorder=3,
+        )
+        ax.plot(*point, "o", color=REFERENCE_COLOR, markersize=7, markeredgecolor="white", zorder=4)
+
+    ax.set_title(
+        "Where the five most important sensors sit (simplified, not to scale)\n"
+        "Orange = high-pressure compressor, the part that degrades in FD001",
+        fontsize=11.5,
+    )
+    return save_figure(fig, "engine_diagram", figures_dir)
 
 
 def save_figure(fig, name, figures_dir="figures"):

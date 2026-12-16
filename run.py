@@ -3,13 +3,14 @@
     python run.py --subset FD001
 
 Writes results/metrics_cv.csv, results/metrics_test.csv,
-results/sweep_rf.csv, results/sweep_gb.csv and figures/*.png.
+results/feature_importance.csv, results/sweep_rf.csv, results/sweep_gb.csv
+and figures/*.png.
 """
 
 import argparse
 from pathlib import Path
 
-from turbofan_rul import data, evaluate, models, plots
+from turbofan_rul import data, evaluate, interpret, models, plots
 
 
 def parse_args(argv=None):
@@ -95,8 +96,24 @@ def run(args):
     # Figure 2: the model comparison bar chart.
     plots.plot_model_comparison(cv_metrics, figures_dir=args.figures_dir)
 
+    # Figures 3-6: which sensors matter, where they sit on the engine, how they
+    # move before failure, and what one tree from each ensemble looks like.
+    importances = interpret.importance_table(
+        models.random_forest(), train, features, args.folds
+    )
+    save_table(importances, "feature_importance", args.results_dir)
+    plots.plot_feature_importance(importances, figures_dir=args.figures_dir)
+    plots.plot_engine_diagram(importances, figures_dir=args.figures_dir)
+    plots.plot_sensor_trends(uncapped_train, figures_dir=args.figures_dir)
+    plots.plot_tree_models(
+        models.random_forest().fit(train[features], train[data.TARGET]),
+        models.gradient_boosting().fit(train[features], train[data.TARGET]),
+        features,
+        figures_dir=args.figures_dir,
+    )
+
     if args.sweep:
-        # Figure 3: the complexity sweeps. Slowest step by far -- boosting
+        # Figure 7: the complexity sweeps. Slowest step by far -- boosting
         # refits up to 1000 trees for every one of the five folds.
         rf_sweep = evaluate.sweep_parameter(
             models.random_forest, "max_depth", models.RF_DEPTH_GRID, train, features, args.folds
